@@ -481,6 +481,7 @@ const CONFIG = {
   KEY: "santa2026"
 };
 const MAIL = { to: ["juanjospina00@gmail.com", "kellygutierrez29111@gmail.com"] }; // cada correo recibe su propio aviso
+const EMAILJS = { service: "service_woku5fs", template: "template_lyla2rf", key: "jVTQsxUBtFHctN_oc" }; // se llenan al configurar EmailJS (Service ID, Template ID y Public Key)
 const DEFAULTS = ["Paola Gutiérrez","John Gutiérrez","Bernardo Gutiérrez","Sebastián","Juan Andrés","Claudia Gutiérrez","Adriana Gutiérrez","Marron Koller","Martín Gutiérrez","Luna Gutiérrez","Luz Elena Gutiérrez","Kelly","Alejandra","Tobias Koller","Gonzalo","Juan Jose","Víctor Gutiérrez","Lorena","Hijo de John"];
 
 const TAGS = { adulto: "Adulto", mayor: "Adulto mayor", adolescente: "Adolescente", nino: "Niño", nina: "Niña", perro: "Perro", perra: "Perra", mascota: "Mascota" };
@@ -658,6 +659,11 @@ function renderAttend(st) {
 }
 async function notifyEmail(name, yes) { // aviso al organizador por correo (FormSubmit)
   const msg = yes ? name + " ha confirmado su asistencia a la junta familiar del 24 de diciembre a las 4 de la tarde." : name + " ha avisado que NO podrá asistir a la junta familiar del 24 de diciembre.";
+  if (EMAILJS.service && EMAILJS.template && EMAILJS.key) { // correo bonito con EmailJS (un envío por destinatario)
+    const params = { nombre: name, asunto: yes ? name + " confirmó su asistencia" : name + " NO podrá asistir", estado: yes ? "CONFIRMÓ SU ASISTENCIA" : "NO PODRÁ ASISTIR", icono: yes ? "✓" : "✗", color: yes ? "#0baa3b" : "#de283f", mensaje: msg, fecha: new Date().toLocaleString("es-CO") };
+    const go = to => fetch("https://api.emailjs.com/api/v1.0/email/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service_id: EMAILJS.service, template_id: EMAILJS.template, user_id: EMAILJS.key, template_params: { ...params, to_email: to } }) }).then(r => r.ok).catch(() => false);
+    return (await Promise.all(MAIL.to.map(go))).some(Boolean);
+  }
   const body = { _subject: yes ? name + " confirmó su asistencia" : name + " NO podrá asistir", _template: "table", _captcha: "false", Mensaje: msg, Nombre: name, Respuesta: yes ? "Sí asistirá" : "No podrá asistir", Fecha: new Date().toLocaleString("es-CO") };
   const send = to => fetch("https://formsubmit.co/ajax/" + to, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }).then(r => r.ok).catch(() => false);
   return (await Promise.all(MAIL.to.map(send))).some(Boolean); // cada destinatario recibe su correo por separado
