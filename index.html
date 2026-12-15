@@ -288,6 +288,10 @@ footer.foot{margin-top:70px;background:#f5f5f7;border-top:4px solid transparent;
 .okmsg.no{background:#fdecee;color:#9c1c2e}.okc.no{color:var(--red)}
 .linkbtn{background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;font:600 .95rem var(--sans);padding:10px 0;display:block;margin:0 auto 8px}
 #att-row .btn{flex:1 1 100%}
+.dlg{position:fixed;inset:0;z-index:60;background:rgba(14,42,72,.55);display:grid;place-items:center;padding:20px}
+.dlg-box{background:#fff;border-radius:18px;padding:26px 22px;max-width:430px;width:100%;box-shadow:0 30px 60px -20px rgba(0,0,0,.5);text-align:center}
+.dlg-box p{font-size:1.05rem;line-height:1.55;color:var(--navy);margin-bottom:14px}
+.dlg-box input{margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -444,7 +448,9 @@ footer.foot{margin-top:70px;background:#f5f5f7;border-top:4px solid transparent;
         <button class="btn w" id="start">Iniciar sorteo</button>
         <button class="btn g" id="upd">Actualizar</button>
         <button class="btn g" id="ver">Verificar sorteo</button>
-        <button class="btn g" id="reset">Reiniciar todo</button>
+        <button class="btn g" id="reset">Reiniciar sorteo</button>
+        <button class="btn g" id="clearatt">Borrar confirmaciones</button>
+        <button class="btn g" id="resetall">Reiniciar todo (pruebas)</button>
         <button class="btn g" data-home>Salir</button>
       </div>
       <div class="row" style="justify-content:flex-start"><button class="btn p" id="plc">Descubrir lugar para todos</button><button class="btn p" id="sst">Activar Santa Secreto</button></div>
@@ -470,6 +476,7 @@ footer.foot{margin-top:70px;background:#f5f5f7;border-top:4px solid transparent;
     <div class="foot-bot"><span>© 2026 Familia · Hecho con cariño para volver a reunirnos.</span><a id="admlink" role="button" tabindex="0">Organizador</a><span>Girardota, Colombia</span></div>
   </div>
 </footer>
+<div class="dlg" id="dlg" hidden role="dialog" aria-modal="true" aria-labelledby="dlg-msg"><div class="dlg-box"><p id="dlg-msg"></p><input type="text" id="dlg-in" hidden autocomplete="off"><div class="row"><button class="btn g" id="dlg-no">Cancelar</button><button class="btn p" id="dlg-ok">Aceptar</button></div></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -481,7 +488,8 @@ const CONFIG = {
   KEY: "santa2026"
 };
 const MAIL = { to: ["juanjospina00@gmail.com", "kellygutierrez29111@gmail.com"] }; // cada correo recibe su propio aviso
-const EMAILJS = { service: "service_woku5fs", template: "template_lyla2rf", key: "jVTQsxUBtFHctN_oc" }; // se llenan al configurar EmailJS (Service ID, Template ID y Public Key)
+const EMAILJS = { service: "", template: "", key: "" }; // se llenan al configurar EmailJS (Service ID, Template ID y Public Key)
+const WA = [{ phone: "", key: "" }]; // WhatsApp (CallMeBot): teléfono con código de país y sin "+", p. ej. 573001234567; key = apikey que te envía el bot. Agrega un objeto por cada celular.
 const DEFAULTS = ["Paola Gutiérrez","John Gutiérrez","Bernardo Gutiérrez","Sebastián","Juan Andrés","Claudia Gutiérrez","Adriana Gutiérrez","Marron Koller","Martín Gutiérrez","Luna Gutiérrez","Luz Elena Gutiérrez","Kelly","Alejandra","Tobias Koller","Gonzalo","Juan Jose","Víctor Gutiérrez","Lorena","Hijo de John"];
 
 const TAGS = { adulto: "Adulto", mayor: "Adulto mayor", adolescente: "Adolescente", nino: "Niño", nina: "Niña", perro: "Perro", perra: "Perra", mascota: "Mascota" };
@@ -592,6 +600,16 @@ let S = null, me = null;
 const locked = () => !!(S && S.assign);
 
 /* ===== Portada y contadores ===== */
+function ask(msg, o = {}) { // ventana propia (los avisos nativos del navegador pueden bloquearse)
+  return new Promise(res => {
+    const d = $("dlg"), i = $("dlg-in"), ok = $("dlg-ok"), no = $("dlg-no");
+    $("dlg-msg").textContent = msg; i.hidden = !o.input; i.value = o.value || ""; i.placeholder = o.placeholder || "";
+    ok.textContent = o.ok || "Aceptar"; ok.className = "btn " + (o.danger ? "w" : "p"); d.hidden = false; (o.input ? i : ok).focus();
+    const done = v => { d.hidden = true; ok.onclick = no.onclick = i.onkeydown = null; res(v); };
+    ok.onclick = () => done(o.input ? i.value : true); no.onclick = () => done(o.input ? null : false);
+    i.onkeydown = e => { if (e.key === "Enter") done(i.value); if (e.key === "Escape") done(null); };
+  });
+}
 const PLACE = ["Campanario Encanto Cultural, Girardota", "Junto a la catedral de Girardota, al lado de la tienda Promesas"];
 function renderPlace() { // antes de descubrirlo, el texto real no está en la página: solo letras "x" difuminadas
   const on = !!(S && S.placeOn), p = $("place"); p.innerHTML = "";
@@ -659,22 +677,33 @@ function renderAttend(st) {
 }
 async function notifyEmail(name, yes) { // aviso al organizador por correo (FormSubmit)
   const msg = yes ? name + " ha confirmado su asistencia a la junta familiar del 24 de diciembre a las 4 de la tarde." : name + " ha avisado que NO podrá asistir a la junta familiar del 24 de diciembre.";
-  if (EMAILJS.service && EMAILJS.template && EMAILJS.key) { // correo bonito con EmailJS (un envío por destinatario)
+  if (EMAILJS.service && EMAILJS.template && EMAILJS.key) { // UN solo envío: los destinatarios quedan fijos en la plantilla de EmailJS
     const params = { nombre: name, asunto: yes ? name + " confirmó su asistencia" : name + " NO podrá asistir", estado: yes ? "CONFIRMÓ SU ASISTENCIA" : "NO PODRÁ ASISTIR", icono: yes ? "✓" : "✗", color: yes ? "#0baa3b" : "#de283f", mensaje: msg, fecha: new Date().toLocaleString("es-CO") };
-    const go = to => fetch("https://api.emailjs.com/api/v1.0/email/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service_id: EMAILJS.service, template_id: EMAILJS.template, user_id: EMAILJS.key, template_params: { ...params, to_email: to } }) }).then(r => r.ok).catch(() => false);
-    return (await Promise.all(MAIL.to.map(go))).some(Boolean);
+    try { const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service_id: EMAILJS.service, template_id: EMAILJS.template, user_id: EMAILJS.key, template_params: params }) }); return r.ok; } catch (e) { return false; }
   }
   const body = { _subject: yes ? name + " confirmó su asistencia" : name + " NO podrá asistir", _template: "table", _captcha: "false", Mensaje: msg, Nombre: name, Respuesta: yes ? "Sí asistirá" : "No podrá asistir", Fecha: new Date().toLocaleString("es-CO") };
   const send = to => fetch("https://formsubmit.co/ajax/" + to, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }).then(r => r.ok).catch(() => false);
   return (await Promise.all(MAIL.to.map(send))).some(Boolean); // cada destinatario recibe su correo por separado
 }
+async function notifyWhatsApp(text) { // aviso por WhatsApp con CallMeBot (null = no configurado)
+  const list = WA.filter(x => x.phone && x.key); if (!list.length) return null;
+  try { await Promise.all(list.map(x => fetch("https://api.callmebot.com/whatsapp.php?phone=" + encodeURIComponent(x.phone) + "&text=" + encodeURIComponent(text) + "&apikey=" + encodeURIComponent(x.key), { mode: "no-cors" }))); return true; } catch (e) { return false; }
+}
+let attBusy = false;
 async function answerAttend(yes) {
-  await refresh(); if ((attState(me.id) === "si") === yes && attState(me.id)) return renderAttend(attState(me.id));
-  if (!(await store.markAttend(me.id, yes))) return;
-  if (yes) { S.confirmed[me.id] = true; delete S.declined[me.id]; } else { S.declined[me.id] = true; delete S.confirmed[me.id]; }
-  const ok = await notifyEmail(me.name, yes);
-  toast(ok ? "¡Listo! Ya le avisamos al organizador." : "Tu respuesta quedó guardada, pero no se pudo enviar el aviso por correo.", !ok);
-  renderAttend(attState(me.id)); renderStats();
+  if (attBusy) return; attBusy = true;
+  const bts = document.querySelectorAll("#att,#nop,#chg"); bts.forEach(b => b.disabled = true);
+  try {
+    await refresh(); const cur = attState(me.id);
+    if (cur && (cur === "si") === yes) return renderAttend(cur);
+    if (!(await store.markAttend(me.id, yes))) return;
+    if (yes) { S.confirmed[me.id] = true; delete S.declined[me.id]; } else { S.declined[me.id] = true; delete S.confirmed[me.id]; }
+    const wa = (yes ? "✅ " + me.name + " confirmó su asistencia a la junta familiar (24 de diciembre, 4 p. m.)" : "❌ " + me.name + " NO podrá asistir a la junta familiar del 24 de diciembre");
+    const [m, w] = await Promise.all([notifyEmail(me.name, yes), notifyWhatsApp(wa)]);
+    const ok = m || w === true;
+    toast(ok ? "¡Listo! Ya le avisamos al organizador." : "Tu respuesta quedó guardada, pero no se pudo enviar el aviso.", !ok);
+    renderAttend(attState(me.id)); renderStats();
+  } finally { attBusy = false; bts.forEach(b => b.disabled = false); }
 }
 async function proceed() {
   await refresh();
@@ -768,7 +797,7 @@ async function addP() {
 async function renameP(id) {
   await refresh(); if (locked()) return toast("El sorteo ya se inició; los nombres no se pueden cambiar.", true);
   const p = S.people.find(x => x.id === id); if (!p) return;
-  const v = (prompt("Nuevo nombre:", p.name) || "").replace(/\s+/g, " ").trim();
+  const v = ((await ask("Nuevo nombre:", { input: true, value: p.name })) || "").replace(/\s+/g, " ").trim();
   if (!v || v === p.name) return;
   if (S.people.some(x => x.id !== id && norm(x.name) === norm(v))) return toast("Ese nombre ya está en la lista.", true);
   if (await store.setField(id, "name", v)) { await refresh(); renderAdmin(); toast("Nombre actualizado."); }
@@ -776,13 +805,13 @@ async function renameP(id) {
 async function removeP(id) {
   await refresh(); if (locked()) return toast("El sorteo ya se inició; la lista está bloqueada.", true);
   const p = S.people.find(x => x.id === id);
-  if (!confirm("¿Eliminar a " + p.name + " de la lista?")) return;
+  if (!(await ask("¿Eliminar a " + p.name + " de la lista?"))) return;
   S.people = S.people.filter(x => x.id !== id);
   if (await store.save(S)) { renderAdmin(); renderStats(); }
 }
 async function togglePlace() {
   await refresh(); const on = !S.placeOn;
-  if (!confirm(on ? "¿Descubrir el lugar del reencuentro para todos?" : "¿Volver a ocultar el lugar?")) return;
+  if (!(await ask(on ? "¿Descubrir el lugar del reencuentro para todos?" : "¿Volver a ocultar el lugar?"))) return;
   if (await store.setFlag("placeOn", on)) { S.placeOn = on; renderPlace(); renderAdmin(); toast(on ? "¡Lugar descubierto para todos!" : "Lugar oculto de nuevo."); }
 }
 async function extremeCase() {
@@ -791,7 +820,7 @@ async function extremeCase() {
   const c = candidates($("xq").value, true);
   if (!c.length) return toast("No encontramos ese nombre.", true);
   if (c.length > 4) return toast("Hay muchos nombres parecidos. Escribe un poco más.", true);
-  if (!confirm("Esto revela quién tiene a quién y daña la sorpresa. ¿Seguro que quieres verlo?")) return;
+  if (!(await ask("Esto revela quién tiene a quién y daña la sorpresa. ¿Seguro que quieres verlo?"))) return;
   const nm = id => (S.people.find(x => x.id === id) || {}).name || "—", A = S.assign || {}, P = S.petAssign || {};
   c.forEach(p => {
     const el = document.createElement("p"), b = document.createElement("b"), L = []; b.textContent = p.name; el.appendChild(b);
@@ -807,7 +836,7 @@ async function extremeCase() {
 }
 async function toggleSanta() {
   await refresh(); const on = !S.santaOn;
-  if (!confirm(on ? "¿Activar el Santa Secreto para todos?" + (locked() ? "" : " Recuerda que aún no has iniciado el sorteo.") : "¿Desactivar el Santa Secreto?")) return;
+  if (!(await ask(on ? "¿Activar el Santa Secreto para todos?" + (locked() ? "" : " Recuerda que aún no has iniciado el sorteo.") : "¿Desactivar el Santa Secreto?"))) return;
   if (await store.setFlag("santaOn", on)) { S.santaOn = on; renderStats(); renderAdmin(); toast(on ? "¡Santa Secreto activado!" : "Santa Secreto desactivado."); }
 }
 async function verifyDraw() { // comprueba el sorteo sin mostrar quién tiene a quién
@@ -824,15 +853,27 @@ async function verifyDraw() { // comprueba el sorteo sin mostrar quién tiene a 
 }
 async function startDraw() {
   await refresh(); if (locked()) return renderAdmin();
-  if (!confirm("¿Iniciar el sorteo con " + S.people.length + " participantes? Después no se podrá modificar la lista ni el resultado.")) return;
+  if (!(await ask("¿Iniciar el sorteo con " + S.people.length + " participantes? Después no se podrá modificar la lista ni el resultado."))) return;
   try { Object.assign(S, makeAll(S.people)); } catch (e) { return toast(e.message, true); }
   S.revealed = {};
   if (await store.save(S)) { renderAdmin(); renderStats(); toast("¡Sorteo realizado! Ya pueden descubrir su Santa Secreto."); } else S.assign = null;
 }
-async function resetAll() {
-  if (prompt("Esto borra solo el sorteo y los resultados. La lista de participantes, los nombres y las categorías se conservan. Escribe REINICIAR para confirmar.") !== "REINICIAR") return;
+async function resetAll() { // solo el sorteo y los resultados
+  if (!(await ask("Esto borra el sorteo y los resultados. La lista, las categorías y las confirmaciones se conservan.", { danger: true, ok: "Reiniciar sorteo" }))) return;
   await refresh(); S.assign = null; S.petAssign = {}; S.revealed = {};
-  if (await store.save(S)) { renderAdmin(); renderStats(); toast("Sorteo reiniciado. La lista se conservó."); }
+  if (await store.save(S)) { renderAdmin(); renderStats(); toast("Sorteo reiniciado."); }
+}
+async function clearAttend() {
+  if (!(await ask("¿Borrar todas las confirmaciones de asistencia (las de «sí» y las de «no»)?", { danger: true, ok: "Borrar" }))) return;
+  await refresh(); S.confirmed = {}; S.declined = {};
+  if (await store.save(S)) { renderAdmin(); renderStats(); toast("Confirmaciones borradas."); }
+}
+async function resetEverything() { // para pruebas
+  const t = await ask("Pruebas: borra el sorteo, los resultados y las confirmaciones, desactiva el Santa Secreto y vuelve a ocultar el lugar. La lista de participantes se conserva. Escribe REINICIAR para confirmar.", { input: true, danger: true, ok: "Reiniciar todo", placeholder: "REINICIAR" });
+  if (t === null) return;
+  if (t.trim().toUpperCase() !== "REINICIAR") return toast("Escribe la palabra REINICIAR para confirmar.", true);
+  await refresh(); S.assign = null; S.petAssign = {}; S.revealed = {}; S.confirmed = {}; S.declined = {}; S.santaOn = false; S.placeOn = false;
+  if (await store.save(S)) { renderAdmin(); renderStats(); toast("Todo reiniciado. La lista se conservó."); }
 }
 async function openAdmin() { await refresh(); $("pin").hidden = false; $("panel").hidden = true; $("pn").value = ""; show("admin"); }
 function checkPin() {
@@ -850,7 +891,7 @@ $("newp").onkeydown = e => { if (e.key === "Enter") addP(); };
 $("pn").onkeydown = e => { if (e.key === "Enter") checkPin(); };
 $("ver").onclick = verifyDraw; $("plc").onclick = togglePlace; $("sst").onclick = toggleSanta; $("xb").onclick = extremeCase; $("xq").onkeydown = e => { if (e.key === "Enter") extremeCase(); };
 $("upd").onclick = async () => { await refresh(); renderAdmin(); toast("Estado actualizado."); };
-$("addb").onclick = addP; $("start").onclick = startDraw; $("reset").onclick = resetAll; $("pinok").onclick = checkPin;
+$("addb").onclick = addP; $("start").onclick = startDraw; $("reset").onclick = resetAll; $("clearatt").onclick = clearAttend; $("resetall").onclick = resetEverything; $("pinok").onclick = checkPin;
 $("admlink").onclick = openAdmin; $("admlink").onkeydown = e => { if (e.key === "Enter" || e.key === " ") openAdmin(); };
 document.querySelectorAll("[data-home]").forEach(b => b.onclick = goHome);
 
